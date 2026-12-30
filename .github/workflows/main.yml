@@ -1,0 +1,172 @@
+name: Build K2P ImmortalWrt (PassWall + sing-box + WireGuard + DDNS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo_branch:
+        description: 'ImmortalWrt 分支'
+        required: true
+        default: 'openwrt-24.10'
+        type: choice
+        options:
+          - openwrt-24.10
+          - openwrt-23.05
+
+permissions:
+  contents: write
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: 1. 清理 Runner 磁盘空间
+        run: |
+          sudo rm -rf /etc/apt/sources.list.d/* /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: 2. 安装编译依赖
+        run: |
+          sudo -E apt-get -qq update
+          sudo -E apt-get -qq install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gperf haveged help2man intltool \
+            libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev \
+            libltdl-dev libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev \
+            libpython3-dev libreadline-dev libssl-dev libtool llvm lrzsz msmtp ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons squashfs-tools \
+            subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
+          sudo -E apt-get -qq autoremove --purge
+          sudo -E apt-get -qq clean
+
+      - name: 3. 拉取 ImmortalWrt 源码
+        run: |
+          git clone --depth 1 -b "${{ inputs.repo_branch }}" \
+            https://github.com/immortalwrt/immortalwrt.git openwrt
+
+      - name: 4. 添加 PassWall 软件包源并更新 feeds
+        working-directory: openwrt
+        run: |
+          cat << 'EOF' >> feeds.conf.default
+          src-git passwall_packages https://github.com/xiaorouji/openwrt-passwall-packages.git;main
+          src-git passwall https://github.com/xiaorouji/openwrt-passwall.git;main
+          EOF
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a -p passwall_packages || true
+          ./scripts/feeds install -a -p passwall
+          ./scripts/feeds install -a
+
+      - name: 5. 生成并校验 K2P 配置 (.config)
+        working-directory: openwrt
+        run: |
+          cat << 'EOF' > .config
+          CONFIG_TARGET_ramips=y
+          CONFIG_TARGET_ramips_mt7621=y
+          CONFIG_TARGET_ramips_mt7621_DEVICE_phicomm_k2p=y
+
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+
+          CONFIG_PACKAGE_dnsmasq-full=y
+          CONFIG_PACKAGE_kmod-nft-tproxy=y
+          CONFIG_PACKAGE_kmod-nft-socket=y
+
+          CONFIG_PACKAGE_kmod-wireguard=y
+          CONFIG_PACKAGE_wireguard-tools=y
+          CONFIG_PACKAGE_luci-proto-wireguard=y
+
+          CONFIG_PACKAGE_ddns-scripts=y
+          CONFIG_PACKAGE_ddns-scripts-services=y
+          CONFIG_PACKAGE_ddns-scripts-cloudflare=y
+          CONFIG_PACKAGE_luci-app-ddns=y
+
+          CONFIG_PACKAGE_zram-swap=y
+          CONFIG_PACKAGE_luci-app-passwall=y
+          CONFIG_PACKAGE_sing-box=y
+          CONFIG_PACKAGE_curl=y
+          CONFIG_PACKAGE_ca-bundle=y
+          EOF
+
+          # 仅在当前 feeds 存在对应符号时启用 sing-box 选项并禁用 xray
+          for sym in \
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox \
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_sing-box \
+            CONFIG_PACKAGE_SING_BOX_COMPRESS_UPX
+          do
+            if grep -q "$sym" feeds/*.in package/*/*/Makefile feeds/*/*/Makefile 2>/dev/null; then
+              sed -i "/^#* *${sym}[= ]/d" .config
+              echo "${sym}=y" >> .config
+            fi
+          done
+
+          for sym in \
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray \
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray_Plugin \
+            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_V2ray_Geodata \
+            CONFIG_PACKAGE_xray-core
+          do
+            if grep -q "$sym" feeds/*.in package/*/*/Makefile feeds/*/*/Makefile 2>/dev/null; then
+              sed -i "/^#* *${sym}[= ]/d" .config
+              echo "# ${sym} is not set" >> .config
+            fi
+          done
+
+          make defconfig
+          sed -i 's/^CONFIG_PACKAGE_dnsmasq=y/# CONFIG_PACKAGE_dnsmasq is not set/' .config
+          make defconfig
+
+          grep -E "phicomm_k2p|passwall|sing-box|wireguard|ddns|zram-swap|dnsmasq-full" .config | sort -u
+
+      - name: 6. 写入首次启动防爆脚本
+        working-directory: openwrt
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat << 'EOF' > files/etc/uci-defaults/99-custom-k2p
+          if ! grep -q "GOMEMLIMIT" /etc/profile 2>/dev/null; then
+            echo "export GOMEMLIMIT=45MiB" >> /etc/profile
+          fi
+          exit 0
+          EOF
+          chmod +x files/etc/uci-defaults/99-custom-k2p
+
+      - name: 7. 下载源码依赖包
+        working-directory: openwrt
+        run: |
+          make download -j$(nproc)
+          find dl -size -1024c -exec ls -l {} \; -delete
+
+      - name: 8. 编译固件
+        working-directory: openwrt
+        run: |
+          make -j$(nproc) || make -j1 V=s
+
+      - name: 9. 校验体积并整理输出
+        run: |
+          mkdir -p output
+          find openwrt/bin/targets/ramips/mt7621/ -maxdepth 2 -type f -name "*phicomm_k2p*sysupgrade*.bin" -exec cp -v {} output/ \;
+          cp -v openwrt/bin/targets/ramips/mt7621/sha256sums output/ 2>/dev/null || true
+          ls -lh output/
+
+          test -n "$(ls -A output/*sysupgrade*.bin 2>/dev/null)"
+          for f in output/*sysupgrade*.bin; do
+            sz=$(stat -c%s "$f")
+            echo "$f -> $sz bytes"
+            if [ "$sz" -ge 16777216 ]; then
+              echo "ERROR: Firmware exceeds 16MB flash limit"
+              exit 1
+            fi
+          done
+
+      - name: 10. 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: k2p-immortalwrt-firmware
+          path: output/
+          retention-days: 14
