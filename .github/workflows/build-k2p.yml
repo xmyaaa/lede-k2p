@@ -170,4 +170,3 @@ jobs:
           name: k2p-immortalwrt-firmware
           path: output/
           retention-days: 14
-
