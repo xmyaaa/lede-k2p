@@ -18,12 +18,7 @@
 #echo "src-git passwall_packages https://github.com/xiaorouji/openwrt-passwall-packages.git;main" >> "feeds.conf.default"
 #echo "src-git passwall https://github.com/xiaorouji/openwrt-passwall.git;main" >> "feeds.conf.default"
 
-# echo '添加omcproxy软件源'
-#git clone https://github.com/smsmail2022/luci-app-omcproxy package/luci-app-omcproxy
-#git clone -b 18.06 https://github.com/riverscn/luci-app-omcproxy.git package/luci-app-omcproxy
-#git clone https://github.com/riverscn/luci-app-omcproxy.git package/luci-app-omcproxy
-
-echo '替换golang到1.22.x'
+echo '替换golang到1.27.x'
 rm -rf feeds/packages/lang/golang
-git clone https://github.com/sbwml/packages_lang_golang -b 22.x feeds/packages/lang/golang
+git clone https://github.com/sbwml/packages_lang_golang -b 27.x feeds/packages/lang/golang
 echo '=========Replace golang OK!========='
