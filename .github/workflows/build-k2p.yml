@@ -69,6 +69,16 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+          GO_VER_MAKEFILE=$(grep -oE 'GO_VERSION_MAJOR_MINOR:=.*' feeds/packages/lang/golang/Makefile 2>/dev/null || true)
+          echo "Current golang makefile: ${GO_VER_MAKEFILE:-unknown}"
+
+          rm -rf feeds/packages/lang/golang /tmp/ow-pkgs
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/openwrt/packages.git /tmp/ow-pkgs
+          git -C /tmp/ow-pkgs sparse-checkout set lang/golang
+          cp -r /tmp/ow-pkgs/lang/golang feeds/packages/lang/golang
+          rm -rf /tmp/ow-pkgs
+          ./scripts/feeds install -f -p packages golang
+
           rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,v2ray-plugin,xray-plugin,geoview,shadow-tls,smartdns} 2>/dev/null || true
           rm -rf package/passwall-packages package/passwall
 
