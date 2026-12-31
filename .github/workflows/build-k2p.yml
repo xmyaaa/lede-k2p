@@ -188,11 +188,16 @@ jobs:
           mkdir -p output
           find openwrt/bin/targets/ramips/mt7621/ -maxdepth 2 -type f -name "*sysupgrade*.bin" -exec cp -v {} output/ \;  # 修复：不再依赖固件文件名中的特定型号前缀
           find openwrt/bin/packages/ -type f -name "sing-box-tiny_*.ipk" -exec cp -v {} output/ \;  # 修复：将不内置的 tiny sing-box 作为单独 IPK 一并交付
+          find openwrt/bin/targets/ramips/mt7621/ -maxdepth 1 -type f \( -name "config.buildinfo" -o -name "feeds.buildinfo" -o -name "*.manifest" -o -name "profiles.json" -o -name "version.buildinfo" \) -exec cp -v {} output/ \;  # 修复：收集固件构建配置、feeds、软件清单、设备 profiles 和版本信息用于 Release 附件
           cp -v openwrt/bin/targets/ramips/mt7621/sha256sums output/ 2>/dev/null || true
           ls -lh output/
 
           test -n "$(ls -A output/*sysupgrade*.bin 2>/dev/null)" || { echo "ERROR: no sysupgrade image was produced; check image-size warnings above"; exit 1; }  # 修复：明确指出上游因镜像超限未生成固件
           test -n "$(ls -A output/sing-box-tiny_*.ipk 2>/dev/null)" || { echo "ERROR: sing-box tiny IPK was not produced"; exit 1; }  # 修复：确保单独交付的 sing-box 包存在
+          for f in config.buildinfo feeds.buildinfo profiles.json version.buildinfo; do  # 修复：确认每个要求的构建元数据均纳入发布产物
+            test -s "output/$f" || { echo "ERROR: required build metadata is missing: $f"; exit 1; }
+          done
+          test -n "$(ls -A output/*.manifest 2>/dev/null)" || { echo "ERROR: package manifest is missing"; exit 1; }  # 修复：确保 Release 附带软件包清单
           for f in output/*sysupgrade*.bin; do
             sz=$(stat -c%s "$f")
             echo "$f -> $sz bytes"
@@ -208,3 +213,16 @@ jobs:
           name: k2p-immortalwrt-firmware
           path: output/
           retention-days: 14
+
+      - name: 11. 发布到 GitHub Release
+        uses: softprops/action-gh-release@v2  # 修复：将校验通过的固件和全部构建元数据自动发布到 Release
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: k2p-${{ inputs.repo_branch }}-${{ github.run_number }}-${{ github.run_attempt }}  # 修复：运行编号加尝试号，避免重跑时标签冲突
+          name: "K2P ImmortalWrt ${{ inputs.repo_branch }} #${{ github.run_number }}-${{ github.run_attempt }}"  # 修复：将带 # 的 Release 名称作为字符串解析并包含运行编号
+          body: |
+            Phicomm K2P firmware built from ImmortalWrt `${{ inputs.repo_branch }}`.
+
+            Release assets include the sysupgrade firmware, sing-box-tiny IPK, SHA256 sums, build configuration, feeds, package manifest, profiles, and version metadata.
+          files: output/*
+          fail_on_unmatched_files: true  # 修复：附件缺失时明确失败，避免创建不完整的 Release
