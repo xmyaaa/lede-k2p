@@ -120,6 +120,8 @@ jobs:
           CONFIG_PACKAGE_luci-app-ddns=y
 
           CONFIG_PACKAGE_zerotier=y  # 修复：加入 ZeroTier 虚拟组网客户端
+          CONFIG_PACKAGE_luci-app-zerotier=y  # 修复：加入 ZeroTier LuCI 管理界面
+          CONFIG_PACKAGE_luci-i18n-zerotier-zh-cn=y  # 修复：加入 ZeroTier LuCI 中文语言包
           CONFIG_PACKAGE_ttyd=y  # 修复：加入 ttyd 网页终端服务
           CONFIG_PACKAGE_luci-app-ttyd=y  # 修复：加入 ttyd 的 LuCI 管理界面
 
