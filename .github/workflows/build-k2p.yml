@@ -73,13 +73,15 @@ jobs:
           echo "Current golang makefile: ${GO_VER_MAKEFILE:-unknown}"
 
           rm -rf feeds/packages/lang/golang /tmp/ow-pkgs
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/openwrt/packages.git /tmp/ow-pkgs
-          git -C /tmp/ow-pkgs sparse-checkout set lang/golang
+          git clone --depth 1 -b openwrt-24.10 --filter=blob:none --sparse https://github.com/openwrt/packages.git /tmp/ow-pkgs  # 修复：固定 packages 分支，与 ImmortalWrt openwrt-24.10 保持兼容
+          git -C /tmp/ow-pkgs sparse-checkout set lang/golang net/sing-box  # 修复：同时拉取 openwrt-24.10 中可用的 sing-box tiny 变体
           cp -r /tmp/ow-pkgs/lang/golang feeds/packages/lang/golang
+          cp -r /tmp/ow-pkgs/net/sing-box feeds/packages/net/sing-box  # 修复：用 tiny 包替代 PassWall feed 的大型 sing-box full 包
           rm -rf /tmp/ow-pkgs
           ./scripts/feeds install -f -p packages golang
+          ./scripts/feeds install -f -p packages sing-box  # 修复：安装 tiny/full 双变体包定义，后续仅选择 tiny
 
-          rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,v2ray-plugin,xray-plugin,geoview,shadow-tls,smartdns} 2>/dev/null || true
+          rm -rf feeds/packages/net/{xray-core,v2ray-geodata,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,v2ray-plugin,xray-plugin,geoview,shadow-tls,smartdns} 2>/dev/null || true
           rm -rf package/passwall-packages package/passwall
 
           echo "Checking PassWall repositories..."
@@ -88,6 +90,7 @@ jobs:
 
           git clone --depth 1 "${{ inputs.passwall_packages_repo }}" package/passwall-packages
           git clone --depth 1 "${{ inputs.passwall_repo }}" package/passwall
+          rm -rf package/passwall-packages/sing-box  # 修复：克隆后移除大型 sing-box 包，避免与 tiny 包冲突
 
           ls -la package/passwall package/passwall-packages
 
@@ -116,21 +119,26 @@ jobs:
           CONFIG_PACKAGE_ddns-scripts-cloudflare=y
           CONFIG_PACKAGE_luci-app-ddns=y
 
-          CONFIG_PACKAGE_zram-swap=y
-          CONFIG_PACKAGE_luci-app-passwall=y
-          CONFIG_PACKAGE_sing-box=y
+          CONFIG_PACKAGE_luci-app-passwall=y  # 修复：移除 zram-swap，避免在 16 MB 闪存上继续占用可用空间
+          CONFIG_SMALL_FLASH=y  # 修复：启用 small-flash 模式，使 openwrt sing-box tiny 包避免编入 gVisor
+          CONFIG_PACKAGE_sing-box-tiny=y  # 修复：选择 openwrt packages 提供的低体积 sing-box tiny 包
+          CONFIG_SINGBOX_WITH_ACME=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 ACME
+          CONFIG_SINGBOX_WITH_CLASH_API=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 Clash API
+          CONFIG_SINGBOX_WITH_GVISOR=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 gVisor
+          CONFIG_SINGBOX_WITH_QUIC=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 QUIC
+          CONFIG_SINGBOX_WITH_TAILSCALE=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 Tailscale
+          CONFIG_SINGBOX_WITH_UTLS=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 uTLS
+          CONFIG_SINGBOX_WITH_WIREGUARD=n  # 修复：WireGuard 已由独立内核模块提供，不重复编入 sing-box
           CONFIG_PACKAGE_curl=y
           CONFIG_PACKAGE_ca-bundle=y
           EOF
 
           for sym in \
-            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox \
-            CONFIG_PACKAGE_luci-app-passwall_INCLUDE_sing-box \
             CONFIG_PACKAGE_SING_BOX_COMPRESS_UPX
           do
             if grep -rq "$sym" package/ feeds/ 2>/dev/null; then
               sed -i "/^#* *${sym}[= ]/d" .config
-              echo "${sym}=y" >> .config
+              echo "${sym}=y" >> .config  # 修复：保留压缩符号时仅启用镜像支持的编译选项
             fi
           done
 
@@ -178,7 +186,7 @@ jobs:
       - name: 9. 校验体积并整理输出
         run: |
           mkdir -p output
-          find openwrt/bin/targets/ramips/mt7621/ -maxdepth 2 -type f -name "*phicomm_k2p*sysupgrade*.bin" -exec cp -v {} output/ \;
+          find openwrt/bin/targets/ramips/mt7621/ -maxdepth 2 -type f -name "*sysupgrade*.bin" -exec cp -v {} output/ \;  # 修复：不再依赖固件文件名中的特定型号前缀
           cp -v openwrt/bin/targets/ramips/mt7621/sha256sums output/ 2>/dev/null || true
           ls -lh output/
 
@@ -186,8 +194,8 @@ jobs:
           for f in output/*sysupgrade*.bin; do
             sz=$(stat -c%s "$f")
             echo "$f -> $sz bytes"
-            if [ "$sz" -ge 16777216 ]; then
-              echo "ERROR: Firmware exceeds 16MB flash limit"
+            if [ "$sz" -ge 16121856 ]; then  # 修复：按 K2P 实际可用固件分区上限校验，避免把 16 MB 限制放宽
+              echo "ERROR: Firmware exceeds the K2P flash partition limit (16121856 bytes)"
               exit 1
             fi
           done
