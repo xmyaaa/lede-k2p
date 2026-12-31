@@ -18,7 +18,7 @@ sed -i 's/192.168.1.1/192.168.2.1/g' package/base-files/files/bin/config_generat
 sed -i 's/ImmortalWrt/K2P/g' package/base-files/files/bin/config_generate
 #
 echo '替换golang到1.27.x'
-# rm -rf feeds/packages/lang/golang
+rm -rf feeds/packages/lang/golang
 #git clone -b 27.x --single-branch https://github.com/sbwml/packages_lang_golang feeds/packages/lang/golang
 echo '=========Replace golang OK!========='
 #
