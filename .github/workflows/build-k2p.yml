@@ -119,16 +119,12 @@ jobs:
           CONFIG_PACKAGE_ddns-scripts-cloudflare=y
           CONFIG_PACKAGE_luci-app-ddns=y
 
-          CONFIG_PACKAGE_luci-app-passwall=y  # 修复：移除 zram-swap，避免在 16 MB 闪存上继续占用可用空间
-          CONFIG_SMALL_FLASH=y  # 修复：启用 small-flash 模式，使 openwrt sing-box tiny 包避免编入 gVisor
-          CONFIG_PACKAGE_sing-box-tiny=y  # 修复：选择 openwrt packages 提供的低体积 sing-box tiny 包
-          CONFIG_SINGBOX_WITH_ACME=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 ACME
-          CONFIG_SINGBOX_WITH_CLASH_API=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 Clash API
-          CONFIG_SINGBOX_WITH_GVISOR=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 gVisor
-          CONFIG_SINGBOX_WITH_QUIC=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 QUIC
-          CONFIG_SINGBOX_WITH_TAILSCALE=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 Tailscale
-          CONFIG_SINGBOX_WITH_UTLS=n  # 修复：使用 openwrt sing-box Makefile 的配置符号，禁用 uTLS
-          CONFIG_SINGBOX_WITH_WIREGUARD=n  # 修复：WireGuard 已由独立内核模块提供，不重复编入 sing-box
+          CONFIG_PACKAGE_luci-app-passwall=y  # 修复：保留 PassWall 管理界面和基础代理功能
+          # 修复：16 MB K2P 固件空间不足以同时内置 PassWall 的可选客户端和 sing-box。
+          # sing-box 以独立 IPK 交付，避免超大镜像被 OpenWrt 丢弃。
+          CONFIG_PACKAGE_sing-box-tiny=m  # 修复：构建 tiny IPK 但不将其写入设备固件镜像
+          CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Shadowsocks_Rust_Client=n  # 修复：移除非必需 Rust 客户端以缩小 K2P 固件
+          CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Simple_Obfs=n  # 修复：移除非必需 obfs 客户端以缩小 K2P 固件
           CONFIG_PACKAGE_curl=y
           CONFIG_PACKAGE_ca-bundle=y
           EOF
@@ -187,10 +183,12 @@ jobs:
         run: |
           mkdir -p output
           find openwrt/bin/targets/ramips/mt7621/ -maxdepth 2 -type f -name "*sysupgrade*.bin" -exec cp -v {} output/ \;  # 修复：不再依赖固件文件名中的特定型号前缀
+          find openwrt/bin/packages/ -type f -name "sing-box-tiny_*.ipk" -exec cp -v {} output/ \;  # 修复：将不内置的 tiny sing-box 作为单独 IPK 一并交付
           cp -v openwrt/bin/targets/ramips/mt7621/sha256sums output/ 2>/dev/null || true
           ls -lh output/
 
-          test -n "$(ls -A output/*sysupgrade*.bin 2>/dev/null)"
+          test -n "$(ls -A output/*sysupgrade*.bin 2>/dev/null)" || { echo "ERROR: no sysupgrade image was produced; check image-size warnings above"; exit 1; }  # 修复：明确指出上游因镜像超限未生成固件
+          test -n "$(ls -A output/sing-box-tiny_*.ipk 2>/dev/null)" || { echo "ERROR: sing-box tiny IPK was not produced"; exit 1; }  # 修复：确保单独交付的 sing-box 包存在
           for f in output/*sysupgrade*.bin; do
             sz=$(stat -c%s "$f")
             echo "$f -> $sz bytes"
